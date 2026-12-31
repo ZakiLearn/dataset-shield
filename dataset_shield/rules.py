@@ -33,6 +33,19 @@ _SENSITIVE_KEY_TOKENS = (
 
 _ID_NUMBER_KEY_TOKENS = ("nik", "ktp", "npwp")
 
+# Official Indonesian BPS/Dukcapil 2-digit province codes (38 provinces).
+VALID_NIK_PROVINCE_CODES: frozenset[int] = frozenset(
+    {
+        11, 12, 13, 14, 15, 16, 17, 18, 19, 21,
+        31, 32, 33, 34, 35, 36,
+        51, 52, 53,
+        61, 62, 63, 64, 65,
+        71, 72, 73, 74, 75, 76,
+        81, 82,
+        91, 92, 93, 94, 95, 96,
+    }
+)
+
 _KNOWN_MASK_PREFIXES = (
     "sk-proj-",
     "sk-ant-",
@@ -165,7 +178,7 @@ def validate_nik(match_text: str, key_name: str | None = None) -> bool:
     pp = int(match_text[0:2])
     kk = int(match_text[2:4])
     cc = int(match_text[4:6])
-    if pp == 0 or kk == 0 or cc == 0:
+    if pp not in VALID_NIK_PROVINCE_CODES or kk == 0 or cc == 0:
         return False
 
     dd = int(match_text[6:8])
@@ -280,8 +293,10 @@ ORDERED_RULES: tuple[RuleSpec, ...] = (
         severity="medium",
         category="pii",
         placeholder="[REDACTED_EMAIL]",
-        description="Email address.",
-        pattern=re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
+        description="Email address (excludes Git SCP-style SSH remote URLs).",
+        pattern=re.compile(
+            r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b(?!:[A-Za-z0-9_./~-]+)"
+        ),
     ),
     RuleSpec(
         name="CREDIT_CARD",

@@ -49,6 +49,9 @@ class TestSecretsAndSpanDedup:
 class TestPIIValidators:
     def test_email_and_rfc1918_ips(self, fake: dict[str, str]) -> None:
         assert _rules(fake["email"]) == ["EMAIL"]
+        assert _rules("alice@example.com: hello world") == ["EMAIL"]
+        assert _rules("git@github.com:org/repo.git") == []
+        assert _rules("git@gitlab.com:user/project") == []
         assert _rules(fake["internal_ip_10"]) == ["IPV4_INTERNAL"]
         assert _rules(fake["internal_ip_172"]) == ["IPV4_INTERNAL"]
         assert _rules(fake["internal_ip_192"]) == ["IPV4_INTERNAL"]
@@ -83,6 +86,13 @@ class TestPIIValidators:
         assert validate_nik("3271011213990001") is False  # month 13 invalid
         assert validate_nik("3271013102990001") is False  # Feb 31 invalid
         assert validate_nik("3271011203990000") is False  # serial 0000 invalid
+        # Invalid province codes (e.g., 41 from dummy card 4111111111111112, 20, 99).
+        assert validate_nik("4111111111111112") is False
+        assert validate_nik("2071011203990001") is False
+        assert validate_nik("9971011203990001") is False
+        assert _rules("order 4111111111111112 shipped") == []
+        # Valid provinces including Papua Tengah (94).
+        assert validate_nik("9401011203990001") is True
         assert _rules(fake["nik_male"], key_name="ktp") == ["NIK"]
         assert _rules(fake["nik_female"], key_name="ktp_female") == ["NIK"]
 

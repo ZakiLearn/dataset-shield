@@ -167,6 +167,70 @@ class TestStreamingScanAndRedact:
         assert empty_res.rows_processed == 0
         assert pq.ParquetFile(empty_out).schema_arrow.equals(empty_schema)
 
+    def test_parquet_nested_list_and_struct_scan_and_redact(
+        self, fake: dict[str, str], tmp_path: Path
+    ) -> None:
+        src = tmp_path / "nested.parquet"
+        out = tmp_path / "nested_redacted.parquet"
+        schema = pa.schema(
+            [
+                ("id", pa.int64()),
+                ("tags", pa.list_(pa.string())),
+                (
+                    "messages",
+                    pa.list_(
+                        pa.struct(
+                            [
+                                ("role", pa.string()),
+                                ("content", pa.string()),
+                            ]
+                        )
+                    ),
+                ),
+            ]
+        )
+        table = pa.table(
+            {
+                "id": [1, 2],
+                "tags": [[f"owner:{fake['email']}", "clean"], None],
+                "messages": [
+                    [{"role": "user", "content": f"token {fake['openai_proj_key']}"}],
+                    [{"role": "assistant", "content": "clean message"}],
+                ],
+            },
+            schema=schema,
+        )
+        pq.write_table(table, src)
+        orig_schema = pq.ParquetFile(src).schema_arrow
+
+        scan_res = scan_path(src)
+        assert sorted((f.rule, f.column_or_key) for f in scan_res.findings) == [
+            ("EMAIL", "tags[0]"),
+            ("OPENAI_KEY", "messages[0].content"),
+        ]
+
+        redact_res = redact_file(src, out, redact_injections=True)
+        assert redact_res.rows_processed == 2
+        out_pf = pq.ParquetFile(out)
+        assert out_pf.schema_arrow.equals(orig_schema, check_metadata=True)
+        _assert_no_raw_secrets(json.dumps(out_pf.read().to_pydict()), fake)
+        assert fake["email"] not in json.dumps(out_pf.read().to_pydict())
+        assert scan_path(out).findings == []
+
+    def test_csv_extra_columns_overflow_scanned(
+        self, fake: dict[str, str], tmp_path: Path
+    ) -> None:
+        src = tmp_path / "overflow.csv"
+        src.write_text(
+            f"id,text\n1,clean row,{fake['aws_key']},{fake['email']}\n",
+            encoding="utf-8",
+        )
+        res = scan_path(src)
+        assert [(f.rule, f.column_or_key) for f in res.findings] == [
+            ("AWS_ACCESS_KEY", "__extra__[0]"),
+            ("EMAIL", "__extra__[1]"),
+        ]
+
     def test_directory_scan_honors_datasetshieldignore(
         self, fixtures_dir: dict[str, Path], tmp_path: Path
     ) -> None:

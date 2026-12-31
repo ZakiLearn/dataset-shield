@@ -334,6 +334,28 @@ def _scan_csv_file(
         for row_index, row in enumerate(reader, start=1):
             rows += 1
             for col_name, value in row.items():
+                if col_name is None and isinstance(value, list):
+                    for extra_idx, extra_val in enumerate(value):
+                        if not isinstance(extra_val, str) or not extra_val:
+                            continue
+                        extra_key = f"__extra__[{extra_idx}]"
+                        for span in scan_text(
+                            extra_val,
+                            key_name=extra_key,
+                            ignored_rules=ignored_rules,
+                            entropy_threshold=entropy_threshold,
+                        ):
+                            findings.append(
+                                Finding(
+                                    file=file_label,
+                                    row_index=row_index,
+                                    column_or_key=extra_key,
+                                    rule=span.rule,
+                                    severity=span.severity,
+                                    masked_match=mask_secret(span.text, span.rule),
+                                )
+                            )
+                    continue
                 if not isinstance(value, str) or not value:
                     continue
                 for span in scan_text(
@@ -357,8 +379,14 @@ def _scan_csv_file(
     return findings, rows
 
 
-def _is_string_arrow_type(arrow_type: pa.DataType) -> bool:
-    return bool(pa.types.is_string(arrow_type) or pa.types.is_large_string(arrow_type))
+def _contains_string_arrow_type(arrow_type: pa.DataType) -> bool:
+    if pa.types.is_string(arrow_type) or pa.types.is_large_string(arrow_type):
+        return True
+    if pa.types.is_list(arrow_type) or pa.types.is_large_list(arrow_type):
+        return _contains_string_arrow_type(arrow_type.value_type)
+    if pa.types.is_struct(arrow_type):
+        return any(_contains_string_arrow_type(child.type) for child in arrow_type)
+    return False
 
 
 def _scan_parquet_file(
@@ -376,7 +404,7 @@ def _scan_parquet_file(
     string_col_indices = [
         (idx, field.name)
         for idx, field in enumerate(schema)
-        if _is_string_arrow_type(field.type)
+        if _contains_string_arrow_type(field.type)
     ]
 
     for batch in parquet_file.iter_batches(batch_size=batch_size):
@@ -384,25 +412,18 @@ def _scan_parquet_file(
         for col_idx, col_name in string_col_indices:
             column = batch.column(col_idx)
             for offset, value in enumerate(column.to_pylist()):
-                if not isinstance(value, str) or not value:
+                if value is None or value == "":
                     continue
                 row_index = rows + offset + 1
-                for span in scan_text(
+                _scan_json_value(
                     value,
-                    key_name=col_name,
-                    ignored_rules=ignored_rules,
-                    entropy_threshold=entropy_threshold,
-                ):
-                    findings.append(
-                        Finding(
-                            file=file_label,
-                            row_index=row_index,
-                            column_or_key=col_name,
-                            rule=span.rule,
-                            severity=span.severity,
-                            masked_match=mask_secret(span.text, span.rule),
-                        )
-                    )
+                    col_name,
+                    file_label,
+                    row_index,
+                    ignored_rules,
+                    entropy_threshold,
+                    findings,
+                )
         rows += batch_len
         if progress_callback is not None:
             progress_callback(batch_len)
@@ -649,7 +670,7 @@ def _redact_parquet(
     parquet_file = pq.ParquetFile(input_path)
     schema = parquet_file.schema_arrow
     string_cols = {
-        idx: field for idx, field in enumerate(schema) if _is_string_arrow_type(field.type)
+        idx: field for idx, field in enumerate(schema) if _contains_string_arrow_type(field.type)
     }
 
     with pq.ParquetWriter(output_path, schema=schema) as writer:
@@ -663,21 +684,20 @@ def _redact_parquet(
                     continue
 
                 values = column.to_pylist()
-                redacted_values: list[str | None] = []
-                for val in values:
-                    if isinstance(val, str) and val:
-                        new_val, r_counts, f_counts = redact_text(
-                            val,
-                            key_name=field.name,
-                            ignored_rules=ignored_rules,
-                            entropy_threshold=entropy_threshold,
-                            redact_injections=redact_injections,
-                        )
-                        result.redacted_counts.update(r_counts)
-                        result.flagged_injection_counts.update(f_counts)
-                        redacted_values.append(new_val)
-                    else:
-                        redacted_values.append(val)
+                redacted_values = [
+                    _redact_json_value(
+                        val,
+                        field.name,
+                        ignored_rules,
+                        entropy_threshold,
+                        redact_injections,
+                        result.redacted_counts,
+                        result.flagged_injection_counts,
+                    )
+                    if val is not None
+                    else None
+                    for val in values
+                ]
 
                 new_arrays.append(pa.array(redacted_values, type=field.type))
 
