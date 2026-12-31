@@ -194,7 +194,7 @@ Measured on Windows (Python `3.11.4`, `pyarrow 27.0.0`) using `dataset-shield be
 pytest -v
 ```
 
-Latest verified run: `18 passed in 0.56s` with zero warnings.
+Latest verified run: `22 passed` with zero warnings.
 
 ## Repository Layout
 
