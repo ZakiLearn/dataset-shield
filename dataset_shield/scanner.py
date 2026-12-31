@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import sys
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -23,6 +24,20 @@ from .rules import (
 
 SUPPORTED_EXTENSIONS = frozenset({".jsonl", ".csv", ".parquet"})
 DEFAULT_BATCH_SIZE = 8192
+
+
+def _raise_csv_field_limit() -> None:
+    """Raise Python's CSV field size limit safely across 32-bit and 64-bit platforms."""
+    limit = min(sys.maxsize, (1 << 31) - 1)
+    while limit > csv.field_size_limit():
+        try:
+            csv.field_size_limit(limit)
+            return
+        except OverflowError:
+            limit //= 10
+
+
+_raise_csv_field_limit()
 
 ProgressCallback = Callable[[int], None]
 

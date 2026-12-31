@@ -1,5 +1,9 @@
 # dataset-shield
 
+[![CI](https://github.com/ZakiLearn/dataset-shield/actions/workflows/ci.yml/badge.svg)](https://github.com/ZakiLearn/dataset-shield/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+
 Fast, local-first, zero-cloud **Dataset Secret, PII, and Prompt-Injection Scanner & Redactor** for AI/ML fine-tuning and RAG pipelines.
 
 Inspect and sanitize `.jsonl`, `.csv`, and `.parquet` datasets **before** they reach cloud LLM APIs or public repositories — with streaming parsers, deterministic schema-preserving redaction, masked reporting, and CI-friendly exit codes.
@@ -71,6 +75,27 @@ Generates a temporary synthetic dataset, scans it under `tracemalloc`, and repor
 ```bash
 dataset-shield benchmark --rows 50000 --format jsonl
 dataset-shield benchmark --rows 50000 --format parquet --batch-size 8192
+```
+
+### 4. Pre-commit Hook
+
+Add `dataset-shield` to `.pre-commit-config.yaml` to scan datasets before every commit:
+
+```yaml
+repos:
+  - repo: https://github.com/ZakiLearn/dataset-shield
+    rev: v0.1.0
+    hooks:
+      - id: dataset-shield
+```
+
+### 5. Docker
+
+Build and run without installing Python locally:
+
+```bash
+docker build -t dataset-shield .
+docker run --rm -v "${PWD}:/data" dataset-shield scan /data/dataset.jsonl
 ```
 
 ## `.datasetshieldignore` Syntax

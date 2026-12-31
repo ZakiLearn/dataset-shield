@@ -122,6 +122,24 @@ class TestStreamingScanAndRedact:
         _assert_no_raw_secrets(out.read_text(encoding="utf-8"), fake)
         assert scan_path(out).findings == []
 
+    def test_csv_large_field_over_128kb(self, fake: dict[str, str], tmp_path: Path) -> None:
+        src = tmp_path / "large_field.csv"
+        out = tmp_path / "large_field_redacted.csv"
+        big_text = ("A" * 160_000) + f" contact {fake['email']} " + ("B" * 10_000)
+        with src.open("w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=["id", "text"])
+            writer.writeheader()
+            writer.writerow({"id": "1", "text": big_text})
+
+        scan_res = scan_path(src)
+        assert [finding.rule for finding in scan_res.findings] == ["EMAIL"]
+
+        redact_res = redact_file(src, out)
+        assert redact_res.rows_processed == 1
+        assert redact_res.redacted_counts["EMAIL"] == 1
+        assert fake["email"] not in out.read_text(encoding="utf-8")
+        assert scan_path(out).findings == []
+
     def test_parquet_redact_preserves_exact_schema_and_empty_file(
         self, fixtures_dir: dict[str, Path], fake: dict[str, str], tmp_path: Path
     ) -> None:
@@ -234,3 +252,13 @@ class TestCLIAndReporters:
         res_bench = runner.invoke(app, ["benchmark", "--rows", "500", "--format", "csv"])
         assert res_bench.exit_code == 0
         assert "rows/sec" in res_bench.stdout
+
+    def test_cli_scan_multiple_paths(self, fixtures_dir: dict[str, Path]) -> None:
+        res = runner.invoke(
+            app,
+            ["scan", str(fixtures_dir["jsonl"]), str(fixtures_dir["csv"]), "--format", "json"],
+        )
+        assert res.exit_code == 1
+        items = json.loads(res.stdout)
+        files = {item["file"] for item in items}
+        assert files == {"mock_mixed.jsonl", "mock_mixed.csv"}

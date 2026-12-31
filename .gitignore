@@ -23,3 +23,4 @@ Thumbs.db
 # Generated outputs
 *.sarif
 redacted_*
+tmp_test/

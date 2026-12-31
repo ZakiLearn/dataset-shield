@@ -1,0 +1,7 @@
+- id: dataset-shield
+  name: dataset-shield
+  description: Scan .jsonl, .csv, and .parquet datasets for secrets, PII, and prompt injections before commit.
+  entry: dataset-shield scan
+  language: python
+  files: \.(jsonl|csv|parquet)$
+  pass_filenames: true

@@ -22,7 +22,7 @@ from rich.table import Table
 from . import __version__
 from .reporters import format_json_report, format_sarif_report, render_terminal_report
 from .rules import SEVERITY_RANK, Severity, load_ignore_config
-from .scanner import DEFAULT_BATCH_SIZE, redact_file, scan_path
+from .scanner import DEFAULT_BATCH_SIZE, ScanResult, redact_file, scan_path
 
 app = typer.Typer(
     name="dataset-shield",
@@ -197,7 +197,7 @@ def main(
 
 @app.command()
 def scan(
-    path: Annotated[Path, typer.Argument(help="Dataset file or directory to scan.")],
+    paths: Annotated[list[Path], typer.Argument(help="Dataset file(s) or directory path(s) to scan.")],
     output_format: Annotated[
         OutputFormat,
         typer.Option("--format", help="Report format: terminal, json, or sarif."),
@@ -230,16 +230,33 @@ def scan(
         ),
     ] = 4.2,
 ) -> None:
-    """Scan a .jsonl, .csv, or .parquet dataset (or directory) for secrets, PII, and injections."""
-    if not path.exists():
-        typer.echo(f"Error: Path does not exist: {path}", err=True)
-        raise typer.Exit(2)
+    """Scan .jsonl, .csv, or .parquet dataset file(s) or directory path(s)."""
+    for target in paths:
+        if not target.exists():
+            typer.echo(f"Error: Path does not exist: {target}", err=True)
+            raise typer.Exit(2)
 
-    ignore_config = load_ignore_config(
-        path,
-        ignore_file=ignore_file,
-        cli_ignore_rules=ignore_rule,
-    )
+    def _run_all(progress_callback=None) -> ScanResult:
+        combined = ScanResult()
+        for target in paths:
+            ignore_config = load_ignore_config(
+                target,
+                ignore_file=ignore_file,
+                cli_ignore_rules=ignore_rule,
+            )
+            part = scan_path(
+                target,
+                ignore_config=ignore_config,
+                batch_size=batch_size,
+                entropy_threshold=entropy_threshold,
+                progress_callback=progress_callback,
+            )
+            combined.findings.extend(part.findings)
+            combined.files_scanned += part.files_scanned
+            combined.rows_scanned += part.rows_scanned
+            combined.bytes_scanned += part.bytes_scanned
+            combined.elapsed_seconds += part.elapsed_seconds
+        return combined
 
     console = Console()
     if output_format == OutputFormat.terminal and output is None:
@@ -252,20 +269,9 @@ def scan(
             transient=True,
         ) as progress:
             task_id = progress.add_task("Scanning dataset...", total=None)
-            result = scan_path(
-                path,
-                ignore_config=ignore_config,
-                batch_size=batch_size,
-                entropy_threshold=entropy_threshold,
-                progress_callback=lambda count: progress.advance(task_id, count),
-            )
+            result = _run_all(progress_callback=lambda count: progress.advance(task_id, count))
     else:
-        result = scan_path(
-            path,
-            ignore_config=ignore_config,
-            batch_size=batch_size,
-            entropy_threshold=entropy_threshold,
-        )
+        result = _run_all()
 
     filtered_findings = _filter_by_severity(result.findings, min_severity.value)
 
