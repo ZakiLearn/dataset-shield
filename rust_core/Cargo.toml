@@ -1,0 +1,14 @@
+[package]
+name = "dataset_shield_native"
+version = "0.1.1"
+edition = "2021"
+description = "Native Rust PyO3 scanning and redaction engine for dataset-shield."
+license = "MIT"
+
+[lib]
+name = "dataset_shield_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.23", features = ["extension-module"] }
+regex = "1.11"

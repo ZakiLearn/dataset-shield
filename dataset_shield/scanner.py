@@ -18,6 +18,8 @@ from .rules import (
     IgnoreConfig,
     Severity,
     ZERO_WIDTH_PATTERN,
+    _native,
+    active_engine,
     mask_secret,
     scan_text,
 )
@@ -136,6 +138,17 @@ def redact_text(
 
     if not text:
         return text, redacted_counts, flagged_injections
+
+    if active_engine() == "rust":
+        ignored_list = sorted(ignored_rules) if ignored_rules else None
+        out_text, r_dict, f_dict = _native.redact_text(
+            text,
+            key_name,
+            ignored_list,
+            entropy_threshold,
+            redact_injections,
+        )
+        return out_text, Counter(r_dict), Counter(f_dict)
 
     spans = scan_text(
         text,

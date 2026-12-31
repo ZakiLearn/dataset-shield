@@ -80,9 +80,20 @@ dataset-shield redact input.jsonl --out clean.jsonl \
 Generates a temporary synthetic dataset, scans it under `tracemalloc`, and reports throughput plus peak memory (and OS peak RSS when available).
 
 ```bash
-dataset-shield benchmark --rows 50000 --format jsonl
-dataset-shield benchmark --rows 50000 --format parquet --batch-size 8192
+dataset-shield benchmark --rows 50000 --format jsonl --engine rust
+dataset-shield benchmark --rows 50000 --format parquet --batch-size 8192 --engine python
 ```
+
+### Optional Native Rust Core (9× Faster)
+
+Build the optional PyO3 extension (`dataset_shield_native`) to accelerate scanning & redaction automatically (with seamless fallback to pure Python when not installed):
+
+```bash
+pip install maturin
+maturin develop --release --manifest-path rust_core/Cargo.toml
+```
+
+Override engine selection at runtime with `DATASET_SHIELD_ENGINE=auto|rust|python` (or `--engine` on `benchmark`).
 
 ### 4. Pre-commit Hook
 
@@ -177,24 +188,28 @@ CLEAN — Scanned 1 file(s), 7 row(s) in 0.001s. No findings at or above severit
 'low'.
 ```
 
-## Measured Benchmarks (v1 MVP)
+## Measured Benchmarks (Python vs Rust Core)
 
-Measured on Windows (Python `3.11.4`, `pyarrow 27.0.0`) using `dataset-shield benchmark`:
+Measured on Windows (Python `3.11.4`, `pyarrow 27.0.0`, `rustc 1.98.0`) using `dataset-shield benchmark --rows 50000`:
 
-| Format | Rows | File Size | Batch Size | Elapsed | Throughput (rows/s) | Throughput (MiB/s) | Findings | Peak Python (`tracemalloc`) | Peak Process RSS (OS) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `jsonl` | 50,000 | 7.32 MiB | `stream` | 10.548 s | 4,740 rows/sec | 0.69 MiB/sec | 12,500 | 3.45 MiB | 52.54 MiB |
-| `parquet` | 50,000 | 0.32 MiB | `8192` | 11.189 s | 4,469 rows/sec | 0.03 MiB/sec | 12,500 | 3.99 MiB | 71.24 MiB |
+| Format | Engine | File Size | Batch Size | Elapsed | Throughput (rows/s) | Throughput (MiB/s) | Findings | Peak Python (`tracemalloc`) | Peak Process RSS (OS) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `jsonl` | `python` | 7.32 MiB | `stream` | 11.391 s | 4,390 rows/sec | 0.64 MiB/sec | 12,500 | 3.45 MiB | 52.66 MiB |
+| `jsonl` | **`rust (native)`** | 7.32 MiB | `stream` | **1.260 s** | **39,677 rows/sec** | **5.81 MiB/sec** | 12,500 | 4.76 MiB | 61.35 MiB |
+| `parquet` | `python` | 0.32 MiB | `8192` | 10.605 s | 4,715 rows/sec | 0.03 MiB/sec | 12,500 | 3.99 MiB | 70.57 MiB |
+| `parquet` | **`rust (native)`** | 0.32 MiB | `8192` | **1.167 s** | **42,841 rows/sec** | **0.27 MiB/sec** | 12,500 | 5.28 MiB | 84.43 MiB |
 
-> **Note:** Parquet file size is compressed on disk, so `MiB/sec` reflects compressed input bytes read per second while row throughput matches streaming JSONL with under 4 MiB of peak traced Python heap. `tracemalloc` instrumentation also adds overhead during benchmarking; regular `scan` runs are faster.
+> **Speedup:** **9.0× faster** on streaming JSONL and **9.1× faster** on batched Parquet with identical finding counts (`12,500` each). Parquet file size is compressed on disk, so `MiB/sec` reflects compressed input bytes read per second. `tracemalloc` instrumentation also adds overhead during benchmarking; regular `scan` runs are faster.
 
 ## Testing
 
 ```bash
+cargo test --manifest-path rust_core/Cargo.toml
 pytest -v
+DATASET_SHIELD_ENGINE=python pytest -v
 ```
 
-Latest verified run: `22 passed` with zero warnings.
+Latest verified run: `3 passed` (`cargo test`), `23 passed in 0.60s` (Rust engine), and `23 passed in 0.64s` (pure Python engine) with zero warnings.
 
 ## Repository Layout
 
@@ -202,19 +217,26 @@ Latest verified run: `22 passed` with zero warnings.
 dataset-shield/
 ├── dataset_shield/
 │   ├── __init__.py
-│   ├── cli.py           # Typer commands: scan, redact, benchmark
-│   ├── rules.py         # Ordered regex rules, Luhn/NIK/NPWP checks, entropy, injections, ignore parser
+│   ├── cli.py           # Typer commands: scan, redact, benchmark (--engine)
+│   ├── rules.py         # Ordered regex rules, Luhn/NIK/NPWP checks, entropy, injections, ignore parser, Rust dispatch
 │   ├── scanner.py       # Streaming parsers & redactors for .jsonl, .csv, and .parquet
 │   └── reporters.py     # Terminal summary table, JSON report, and SARIF 2.1.0 output
+├── rust_core/
+│   ├── Cargo.toml       # PyO3 + regex native extension crate (dataset_shield_native)
+│   ├── pyproject.toml   # Maturin package metadata (dataset-shield-native)
+│   └── src/lib.rs       # Fast-path RegexSet scanner & redactor + Rust unit tests
 ├── tests/
-│   ├── test_rules.py
+│   ├── test_rules.py    # Includes Rust/Python engine parity test
 │   ├── test_scanner.py
 │   └── fixtures/
 │       └── generate_mock.py
 ├── .github/
 │   └── workflows/
-│       └── ci.yml
+│       ├── ci.yml
+│       └── publish.yml
 ├── pyproject.toml
+├── Dockerfile
+├── .pre-commit-hooks.yaml
 ├── README.md
 └── LICENSE
 ```

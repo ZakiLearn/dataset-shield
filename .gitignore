@@ -24,3 +24,6 @@ Thumbs.db
 *.sarif
 redacted_*
 tmp_test/
+
+# Rust build artifacts
+rust_core/target/

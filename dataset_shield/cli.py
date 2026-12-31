@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import ctypes
 import json
+import os
 import sys
 import tempfile
 import tracemalloc
@@ -21,7 +22,7 @@ from rich.table import Table
 
 from . import __version__
 from .reporters import format_json_report, format_sarif_report, render_terminal_report
-from .rules import SEVERITY_RANK, Severity, load_ignore_config
+from .rules import SEVERITY_RANK, Severity, active_engine, load_ignore_config
 from .scanner import DEFAULT_BATCH_SIZE, ScanResult, redact_file, scan_path
 
 app = typer.Typer(
@@ -54,6 +55,14 @@ class DatasetFormat(str, Enum):
     jsonl = "jsonl"
     csv = "csv"
     parquet = "parquet"
+
+
+class EngineOption(str, Enum):
+    """Supported scanning engine selection."""
+
+    auto = "auto"
+    rust = "rust"
+    python = "python"
 
 
 def _filter_by_severity(findings: list, min_severity: Severity) -> list:
@@ -398,19 +407,33 @@ def benchmark(
         int,
         typer.Option("--batch-size", min=1, help="Row batch size for Parquet streaming."),
     ] = DEFAULT_BATCH_SIZE,
+    engine: Annotated[
+        EngineOption,
+        typer.Option("--engine", help="Scanner engine: auto, rust, or python."),
+    ] = EngineOption.auto,
 ) -> None:
     """Benchmark streaming scan throughput and memory usage on a temporary dataset."""
     console = Console()
-    with tempfile.TemporaryDirectory(prefix="dataset_shield_bench_") as tmp_dir:
-        tmp_file = Path(tmp_dir) / f"bench_{rows}.{dataset_format.value}"
-        _generate_benchmark_dataset(tmp_file, rows=rows, fmt=dataset_format)
-        size_bytes = tmp_file.stat().st_size
-        size_mb = size_bytes / (1024 * 1024)
+    prev_engine = os.environ.get("DATASET_SHIELD_ENGINE")
+    os.environ["DATASET_SHIELD_ENGINE"] = engine.value
+    try:
+        resolved_engine = active_engine()
+        engine_label = "rust (native)" if resolved_engine == "rust" else "python"
+        with tempfile.TemporaryDirectory(prefix="dataset_shield_bench_") as tmp_dir:
+            tmp_file = Path(tmp_dir) / f"bench_{rows}.{dataset_format.value}"
+            _generate_benchmark_dataset(tmp_file, rows=rows, fmt=dataset_format)
+            size_bytes = tmp_file.stat().st_size
+            size_mb = size_bytes / (1024 * 1024)
 
-        tracemalloc.start()
-        result = scan_path(tmp_file, batch_size=batch_size)
-        _, peak_bytes = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
+            tracemalloc.start()
+            result = scan_path(tmp_file, batch_size=batch_size)
+            _, peak_bytes = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
+    finally:
+        if prev_engine is None:
+            os.environ.pop("DATASET_SHIELD_ENGINE", None)
+        else:
+            os.environ["DATASET_SHIELD_ENGINE"] = prev_engine
 
     peak_py_mb = peak_bytes / (1024 * 1024)
     rss_mb = _get_process_rss_mb()
@@ -420,6 +443,7 @@ def benchmark(
     table = Table(title=f"dataset-shield Benchmark ({dataset_format.value.upper()})")
     table.add_column("Metric", style="bold")
     table.add_column("Value", justify="right")
+    table.add_row("Engine", engine_label)
     table.add_row("Format", dataset_format.value)
     table.add_row("Rows Scanned", f"{result.rows_scanned:,}")
     table.add_row("File Size", f"{size_mb:.2f} MiB")

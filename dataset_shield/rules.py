@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import fnmatch
 import math
+import os
 import re
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Literal, Sequence
+
+try:
+    import dataset_shield_native as _native
+except ImportError:  # pragma: no cover - optional native accelerator
+    _native = None  # type: ignore[assignment]
 
 Severity = Literal["low", "medium", "high"]
 Category = Literal["secret", "pii", "entropy", "injection"]
@@ -404,6 +410,22 @@ def _overlaps(start: int, end: int, existing: Sequence[MatchSpan]) -> bool:
     return False
 
 
+def active_engine() -> Literal["rust", "python"]:
+    """Return the active scanning engine ('rust' or 'python').
+
+    Controlled via ``DATASET_SHIELD_ENGINE`` (``auto``, ``rust``, or ``python``).
+    Defaults to ``rust`` when ``dataset_shield_native`` is installed.
+    """
+    choice = os.environ.get("DATASET_SHIELD_ENGINE", "auto").strip().lower()
+    if choice == "python":
+        return "python"
+    if choice == "rust":
+        if _native is None:
+            raise RuntimeError("Rust native engine requested but dataset_shield_native is not installed.")
+        return "rust"
+    return "rust" if _native is not None else "python"
+
+
 def scan_text(
     text: str,
     key_name: str | None = None,
@@ -421,6 +443,39 @@ def scan_text(
     Returns:
         Deduplicated list of MatchSpan objects sorted by start offset.
     """
+    if not text:
+        return []
+
+    if active_engine() == "rust":
+        ignored_list = sorted(ignored_rules) if ignored_rules else None
+        raw_spans = _native.scan_text(text, key_name, ignored_list, entropy_threshold)
+        return [
+            MatchSpan(
+                rule=rule,
+                severity=severity,
+                category=category,
+                start=start,
+                end=end,
+                text=matched_text,
+                placeholder=placeholder,
+            )
+            for rule, severity, category, start, end, matched_text, placeholder in raw_spans
+        ]
+
+    return _scan_text_python(
+        text,
+        key_name=key_name,
+        ignored_rules=ignored_rules,
+        entropy_threshold=entropy_threshold,
+    )
+
+
+def _scan_text_python(
+    text: str,
+    key_name: str | None = None,
+    ignored_rules: frozenset[str] | set[str] | None = None,
+    entropy_threshold: float = 4.2,
+) -> list[MatchSpan]:
     if not text:
         return []
 
