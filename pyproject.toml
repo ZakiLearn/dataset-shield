@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dataset-shield"
-version = "0.1.0"
+version = "0.1.1"
 description = "Fast, local-first secret, PII, and prompt-injection scanner & redactor for AI/ML datasets."
 readme = "README.md"
 license = {text = "MIT"}
@@ -30,9 +30,18 @@ dependencies = [
     "pyarrow>=15.0.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/ZakiLearn/dataset-shield"
+Repository = "https://github.com/ZakiLearn/dataset-shield"
+Issues = "https://github.com/ZakiLearn/dataset-shield/issues"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0.0",
+]
+release = [
+    "build>=1.2.0",
+    "twine>=5.0.0",
 ]
 
 [project.scripts]

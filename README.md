@@ -1,6 +1,7 @@
 # dataset-shield
 
 [![CI](https://github.com/ZakiLearn/dataset-shield/actions/workflows/ci.yml/badge.svg)](https://github.com/ZakiLearn/dataset-shield/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/dataset-shield)](https://pypi.org/project/dataset-shield/)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
@@ -27,6 +28,12 @@ Inspect and sanitize `.jsonl`, `.csv`, and `.parquet` datasets **before** they r
 ## Installation
 
 Python `3.11+` is required.
+
+```bash
+pip install dataset-shield
+```
+
+For local development:
 
 ```bash
 python -m venv .venv
