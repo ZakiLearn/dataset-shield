@@ -11,17 +11,17 @@ Inspect and sanitize `.jsonl`, `.csv`, and `.parquet` datasets **before** they r
 
 ## Features
 
-- **Zero-cloud / offline-first**: No network calls, no telemetry, minimal dependencies (`typer`, `rich`, `pyarrow`).
+- **Zero-cloud / offline-first**: No network calls, no telemetry, minimal dependencies (`typer`, `rich`, `pyarrow`), plus an optional native **Rust PyO3 core** (`~9× faster` with transparent Python fallback).
 - **Ordered detection with span deduplication**: Matches from most-specific to most-general so overlapping tokens (such as `sk-ant-...` / `sk_live_...` vs `sk-...`) are never double-counted.
 - **Built-in v1 rules**:
   - **Secrets (`HIGH`)**: PEM private keys, Anthropic (`sk-ant-...`), Stripe (`sk_live_...`), GitHub PAT (`github_pat_...`, `ghp_...`), AWS Access Key (`AKIA...`), OpenAI (`sk-proj-...`, `sk-...`), generic JWTs.
-  - **PII (`MEDIUM`/`HIGH`)**: Email addresses, RFC1918 internal IPv4 (`10.x`, `172.16-31.x`, `192.168.x`), global E.164 & Indonesian (`+62`/`08`) phones, Luhn-validated credit card numbers, Indonesian 16-digit **NIK** (including `+40` female birth day encoding), and Indonesian **NPWP** (formatted `XX.XXX.XXX.X-XXX.XXX`, raw 15-digit in NPWP-labeled keys, and 16-digit NIK-integrated in NPWP-labeled keys).
+  - **PII (`MEDIUM`/`HIGH`)**: Email addresses (excluding Git SCP-style SSH remote URLs like `git@github.com:org/repo`), RFC1918 internal IPv4 (`10.x`, `172.16-31.x`, `192.168.x`), global E.164 & Indonesian (`+62`/`08`) phones, Luhn-validated credit card numbers, Indonesian 16-digit **NIK** (38 official BPS/Dukcapil province codes + `+40` female birth day encoding), and Indonesian **NPWP** (formatted `XX.XXX.XXX.X-XXX.XXX`, raw 15-digit in NPWP-labeled keys, and 16-digit NIK-integrated in NPWP-labeled keys).
   - **Entropy fallback (`MEDIUM`)**: Shannon entropy $H(X) = -\sum p(x_i)\log_2 p(x_i)$ strictly on non-prose values inside sensitive keys (`api_key`, `secret`, `token`, `password`, etc.) above `--entropy-threshold` (default `4.2`).
   - **Prompt injection heuristics (`LOW`/`MEDIUM`)**: Case-insensitive override phrases (`"ignore previous instructions"`, `"disregard system prompt"`, etc.) and invisible zero-width Unicode characters (`\u200b`, `\u200c`, `\u200d`, `\ufeff`).
 - **Streaming parsers & deterministic redaction**:
   - `.jsonl`: line-by-line streaming with recursive dict/list traversal.
-  - `.csv`: row-by-row via `csv.DictReader` (UTF-8, `newline=""`, preserving `fieldnames`).
-  - `.parquet`: chunked via `ParquetFile.iter_batches(batch_size=8192)` and written via `ParquetWriter` preserving the exact Arrow schema.
+  - `.csv`: row-by-row via `csv.DictReader` (UTF-8, `newline=""`, preserving `fieldnames`, supports fields `>128 KiB`, and scans malformed overflow columns).
+  - `.parquet`: chunked via `ParquetFile.iter_batches(batch_size=8192)` including nested `list`/`struct` columns, written via `ParquetWriter` preserving the exact Arrow schema.
   - Zero-width characters are always stripped during `redact`. Prompt-injection override phrases are flagged by default and replaced with `[REDACTED_PROMPT_INJECTION]` only when `--redact-injections` is passed.
 - **Safe reporting**: Raw secrets are never printed in terminal, JSON, or SARIF 2.1.0 outputs (masked e.g. `sk-proj-****0001`, or `****` for short values).
 
@@ -102,7 +102,7 @@ Add `dataset-shield` to `.pre-commit-config.yaml` to scan datasets before every 
 ```yaml
 repos:
   - repo: https://github.com/ZakiLearn/dataset-shield
-    rev: v0.1.0
+    rev: v0.1.1
     hooks:
       - id: dataset-shield
 ```
@@ -240,6 +240,15 @@ dataset-shield/
 ├── README.md
 └── LICENSE
 ```
+
+## Roadmap (v2 — Hybrid Static + Local SLM / ONNX Verifier)
+
+Next planned iteration keeps the zero-cloud, deterministic foundation while cutting false positives on ambiguous contextual data (e.g. `user_order_id` vs `ktp_number`, dummy secrets in documentation prompts, and paraphrased prompt injections):
+
+- **Stage 1 (Fast Static Rust Core)**: Deterministic regex, Luhn, NIK/NPWP, E.164, and entropy scanning handles 95%+ of rows at ~40k rows/sec.
+- **Stage 2 (Optional `--verify-ml` Tiny Verifier)**: Opt-in `pip install dataset-shield[ml]` running a compact local **INT8 quantized ONNX encoder / SLM** only on ambiguous candidates (`1–5%` of rows), offline in CLI and browser (ONNX Runtime Web / Transformers.js).
+- **Mandatory Bypass Rule**: High-certainty secrets (`AKIA...`, `sk-ant-...`, `sk_live_...`, `ghp_...`, private keys, Luhn-valid cards) are always decided in Stage 1 and can never be downgraded by ML.
+- **Evals & Red-Teaming**: Multi-country PII benchmarks, local Indonesian key context tuning (`ktp`, `npwp`, `kk`, `rekening`, `no_wa`), and calibrated confidence thresholds (`--ml-threshold`).
 
 ## License
 
