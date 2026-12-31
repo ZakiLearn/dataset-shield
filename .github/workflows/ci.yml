@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test-and-self-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install package and dev dependencies
+        run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+
+      - name: Run pytest
+        run: pytest -v
+
+      - name: Self-scan synthetic fixture and verify redact flow
+        run: |
+          python tests/fixtures/generate_mock.py --out-dir /tmp/ds_ci_fixtures
+          set +e
+          dataset-shield scan /tmp/ds_ci_fixtures/mock_mixed.jsonl --format sarif --output /tmp/ds_ci_fixtures/report.sarif
+          SCAN_EXIT=$?
+          set -e
+          test "$SCAN_EXIT" -eq 1
+          dataset-shield redact /tmp/ds_ci_fixtures/mock_mixed.jsonl --out /tmp/ds_ci_fixtures/clean.jsonl --redact-injections
+          dataset-shield scan /tmp/ds_ci_fixtures/clean.jsonl
